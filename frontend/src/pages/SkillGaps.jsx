@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
+import { authFetch } from '../api';
 
 const SEVERITY_ORDER = ['critical', 'moderate', 'low'];
 
-const SkillGaps = () => {
+const SkillGaps = ({ user }) => {
   const [toasts, setToasts] = useState([]);
   const [resolved, setResolved] = useState([]);
   const [skillGaps, setSkillGaps] = useState([]);
@@ -11,7 +12,7 @@ const SkillGaps = () => {
   useEffect(() => {
     const fetchSkillGaps = async () => {
       try {
-        const response = await fetch('http://localhost:8000/skill-gaps');
+        const response = await authFetch('/skill-gaps', {}, user?.token);
         const data = await response.json();
         
         // Transform backend data to frontend format

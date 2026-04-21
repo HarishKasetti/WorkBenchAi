@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { authFetch } from '../api';
 
 const statusClass = (s = '') => {
   const v = s.toLowerCase();
@@ -8,17 +9,18 @@ const statusClass = (s = '') => {
   return 'status-assigned';
 };
 
-const Escalations = () => {
+const Escalations = ({ user }) => {
   const [escalatedQueries, setEscalatedQueries] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [assignInput, setAssignInput] = useState({});
 
   useEffect(() => {
     const fetchEscalated = async () => {
       try {
-        // Fetch all queries and filter escalated ones
-        const res = await fetch('http://localhost:8000/queries/HR-001?role=hr');
+        // Fix — use the real authenticated user id+role instead of hardcoded HR-001
+        const res = await authFetch(`/queries/${user?.id}?role=${user?.role}`, {}, user?.token);
         const data = await res.json();
-        const escalated = Array.isArray(data) 
+        const escalated = Array.isArray(data)
           ? data.filter(q => q.status?.toUpperCase().includes('ESCALAT'))
           : [];
         setEscalatedQueries(escalated);
@@ -31,7 +33,24 @@ const Escalations = () => {
     };
 
     fetchEscalated();
-  }, []);
+  }, [user]);
+
+  const handleAssignOwner = async (queryId, ownerId) => {
+    try {
+      const res = await authFetch(`/queries/${queryId}/escalation-owner`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ owner_id: ownerId })
+      }, user?.token);
+      if (res.ok) {
+        const updated = await res.json();
+        setEscalatedQueries(prev => prev.map(q => q.id === queryId ? updated : q));
+        setAssignInput(prev => ({ ...prev, [queryId]: '' }));
+      }
+    } catch (e) {
+      console.error('Failed to assign owner', e);
+    }
+  };
 
   const formatDate = (timestamp) => {
     if (!timestamp) return '';
@@ -85,13 +104,22 @@ const Escalations = () => {
             <div style={{marginTop:'0.5rem', fontSize:'0.85rem', color:'var(--accent5)'}}>
               🔴 Required Skills: {getRequiredSkills(q)}
             </div>
+            {q.escalation_owner && (
+              <div style={{marginTop:'0.5rem', fontSize:'0.85rem', color:'var(--accent3)'}}>
+                ✅ Owner assigned: <strong>{q.escalation_owner}</strong>
+              </div>
+            )}
           </div>
           <div className="query-footer">
             <span className="query-time mono">{formatDate(q.created_at)} · {q.id}</span>
-            <div style={{display:'flex',gap:'8px'}}>
-              <button className="small-btn primary" onClick={() => alert('Assigned to CTO office')}>Assign to CTO</button>
-              <button className="small-btn" onClick={() => alert('External consultant request raised')}>External Help</button>
-            </div>
+            {!q.escalation_owner ? (
+              <div style={{display:'flex',gap:'8px'}}>
+                <input className="form-input" placeholder="Owner ID/Name..." value={assignInput[q.id] || ''} onChange={e => setAssignInput(p => ({ ...p, [q.id]: e.target.value }))} style={{ fontSize: '11px', padding: '4px 8px', minHeight: 'unset', width: '120px' }} />
+                <button className="small-btn primary" onClick={() => handleAssignOwner(q.id, assignInput[q.id])} disabled={!assignInput[q.id]}>Assign Owner</button>
+              </div>
+            ) : (
+              <button className="small-btn" onClick={() => handleAssignOwner(q.id, '')}>Unassign</button>
+            )}
           </div>
         </div>
       ))}

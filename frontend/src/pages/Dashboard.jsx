@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { authFetch } from '../api';
 
 const statusClass = (s) => {
   if (!s) return 'status-assigned';
@@ -37,29 +38,37 @@ const Dashboard = ({ user }) => {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        // Fetch user's queries
-        const id = user?.id || 'EMP-001';
-        const queriesRes = await fetch(`http://localhost:8000/queries/${id}?role=employee`);
+        const id    = user?.id || 'EMP-001';
+        const token = user?.token;
+
+        // Fix #14 — server-side limit=3 so we never transfer the whole query list
+        const queriesRes  = await authFetch(`/queries/${id}?role=employee&limit=3`, {}, token);
         const queriesData = await queriesRes.json();
         setQueries(Array.isArray(queriesData) ? queriesData : []);
 
-        // Fetch dashboard stats
-        const statsRes = await fetch('http://localhost:8000/stats/dashboard');
-        const statsData = await statsRes.json();
-        setStats(statsData);
+        // Fetch dashboard stats (accessible by all roles)
+        const statsRes = await authFetch('/stats/dashboard', {}, token);
+        if (statsRes.ok) {
+          const statsData = await statsRes.json();
+          setStats(statsData);
+        }
 
-        // Fetch routing log
-        const routingRes = await fetch('http://localhost:8000/routing/log');
-        const routingData = await routingRes.json();
-        setRoutingLog(Array.isArray(routingData) ? routingData.slice(0, 5) : []);
-
-        // Fetch sentiment metrics
-        const sentimentRes = await fetch('http://localhost:8000/sentiment/metrics');
-        const sentimentData = await sentimentRes.json();
-        setSentimentMetrics(sentimentData);
+        // Fix — routing log and sentiment metrics require hr/admin; skip for employees
+        if (user?.role === 'hr' || user?.role === 'admin') {
+          const routingRes = await authFetch('/routing/log', {}, token);
+          if (routingRes.ok) {
+            const routingData = await routingRes.json();
+            setRoutingLog(Array.isArray(routingData) ? routingData.slice(0, 5) : []);
+          }
+          const sentimentRes = await authFetch('/sentiment/metrics', {}, token);
+          if (sentimentRes.ok) {
+            const sentimentData = await sentimentRes.json();
+            setSentimentMetrics(sentimentData);
+          }
+        }
 
         // Update routing steps based on actual data
-        if (queriesData.length > 0 && queriesData[0]?.ai_analysis) {
+        if (Array.isArray(queriesData) && queriesData.length > 0 && queriesData[0]?.ai_analysis) {
           const analysis = queriesData[0].ai_analysis;
           setRoutingSteps([
             `Query classified as ${analysis.type}`,

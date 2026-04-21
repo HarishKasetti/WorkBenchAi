@@ -1,0 +1,5 @@
+flowchart TD
+    UI[Frontend Client\nReact/Vite] -->|HTTP JSON| API[Backend API\nFastAPI]
+    API --> AI[AI Processing Agent]
+    API --> DB[(SQLite Database)]
+    AI -->|API Calls| LLM[OpenAI API]

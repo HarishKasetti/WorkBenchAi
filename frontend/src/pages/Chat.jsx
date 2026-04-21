@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { authFetch } from '../api';
 
 const Chat = ({ user, queryId, onBack }) => {
   const [messages, setMessages] = useState([]);
@@ -7,6 +8,8 @@ const Chat = ({ user, queryId, onBack }) => {
   const [queryInfo, setQueryInfo] = useState(null);
   const messagesEndRef = useRef(null);
   const intervalRef = useRef(null);
+  const [expertInfo, setExpertInfo] = useState(null);
+  const [partnerIsOnline, setPartnerIsOnline] = useState(null); // Issue 5: live status
 
   useEffect(() => {
     if (queryId) {
@@ -26,15 +29,29 @@ const Chat = ({ user, queryId, onBack }) => {
   }, [queryId]);
 
   const fetchQueryInfo = async () => {
-    if (!queryId) return;
+    if (!queryId || !user?.id) return;
     try {
-      // Fetch query details to check if anonymous
-      const response = await fetch(`http://localhost:8000/queries/${user?.id || 'bench'}?role=bench`);
+      const roleParam = user?.role === 'employee' ? 'employee' : 'bench';
+      const response = await authFetch(`/queries/${user.id}?role=${roleParam}`, {}, user?.token);
       if (response.ok) {
         const data = await response.json();
         const query = Array.isArray(data) ? data.find(q => q.id === queryId) : null;
         if (query) {
           setQueryInfo(query);
+          // Look up the real assigned expert and their online status
+          if (user?.role === 'employee' && query.assigned_to) {
+            const expertRes = await authFetch(`/users/${query.assigned_to}`, {}, user?.token);
+            if (expertRes.ok) {
+              const expert = await expertRes.json();
+              setExpertInfo(expert);
+              // Issue 5: fetch live online status
+              const statusRes = await authFetch(`/users/${query.assigned_to}/status`, {}, user?.token);
+              if (statusRes.ok) {
+                const st = await statusRes.json();
+                setPartnerIsOnline(!!st.is_online);
+              }
+            }
+          }
         }
       }
     } catch (e) {
@@ -49,7 +66,7 @@ const Chat = ({ user, queryId, onBack }) => {
   const fetchMessages = async () => {
     if (!queryId) return;
     try {
-      const response = await fetch(`http://localhost:8000/chat/messages/${queryId}`);
+      const response = await authFetch(`/chat/messages/${queryId}`, {}, user?.token);
       if (response.ok) {
         const data = await response.json();
         setMessages(data);
@@ -75,11 +92,11 @@ const Chat = ({ user, queryId, onBack }) => {
     };
 
     try {
-      const response = await fetch('http://localhost:8000/chat/messages', {
+      const response = await authFetch('/chat/messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(messageData)
-      });
+        body: JSON.stringify(messageData),
+      }, user?.token);
       
       if (response.ok) {
         setInput('');
@@ -96,21 +113,31 @@ const Chat = ({ user, queryId, onBack }) => {
     return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
 
-  // Get chat partner info based on role and query anonymity
+  // Fix #11 — resolve real partner identity from the DB, not hardcoded names
   const getChatPartner = () => {
     if (!user) return { name: 'Expert', initials: 'EX', reputation: 4.9 };
-    
-    // Check if query is anonymous
     const isAnonymous = queryInfo?.anonymous || queryInfo?.type === 'mental';
-    
+
     if (user.role === 'employee') {
-      return { name: 'Priya Sharma', initials: 'PS', reputation: 4.9, role: 'Senior Java Dev' };
+      // Show the actual assigned expert fetched from the server
+      if (expertInfo) {
+        const initials = (expertInfo.name || '')
+          .split(' ').map(p => p[0]).join('').substring(0, 2).toUpperCase() || 'EX';
+        return {
+          name: expertInfo.name || 'Bench Expert',
+          initials,
+          reputation: expertInfo.reputation || 4.5,
+          role: 'Bench Expert',
+        };
+      }
+      // Fallback while loading expert info
+      return { name: queryInfo?.assigned_to || 'Bench Expert', initials: 'BE', reputation: 4.5, role: 'Bench Expert' };
     } else {
-      // Bench expert view - hide employee name for anonymous queries
+      // Bench expert view — protect anonymous employee identity
       if (isAnonymous) {
         return { name: 'Anonymous Employee', initials: 'AN', role: 'Identity Protected' };
       }
-      return { name: 'Alex Chen', initials: 'AC', role: 'Employee' };
+      return { name: 'Employee', initials: 'EE', role: 'Employee' };
     }
   };
 
@@ -144,9 +171,19 @@ const Chat = ({ user, queryId, onBack }) => {
               </div>
               <div>
                 <div style={{fontSize:'13px',fontWeight:600}}>{partner.name}</div>
-                <div style={{fontSize:'10px',color:'var(--accent3)'}}>● Online {partner.role ? `· ${partner.role}` : ''} {partner.reputation ? `· ⭐ ${partner.reputation}` : ''}</div>
+                <div style={{fontSize:'10px',color: partnerIsOnline === null ? 'var(--text3)' : partnerIsOnline ? 'var(--accent3)' : 'var(--text3)'}}>
+                  <span style={{
+                    display:'inline-block', width:'7px', height:'7px', borderRadius:'50%',
+                    background: partnerIsOnline ? '#22c55e' : '#6b7280',
+                    marginRight:'4px', verticalAlign:'middle'
+                  }}/>
+                  {partnerIsOnline === null ? 'Checking...' : partnerIsOnline ? 'Online' : 'Offline'}
+                  {partner.role ? ` · ${partner.role}` : ''}
+                  {partner.reputation ? ` · ⭐ ${partner.reputation}` : ''}
+                </div>
               </div>
-              <div className="tb-enc-badge" style={{marginLeft:'auto'}}>🔐 E2E Active</div>
+              <div className="tb-enc-badge" style={{marginLeft:'auto'}}
+                title="Messages are HMAC-signed for integrity. Content is not end-to-end encrypted.">🔒 HMAC Signed</div>
             </div>
           </div>
           

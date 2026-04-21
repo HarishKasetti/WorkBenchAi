@@ -1,24 +1,38 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { authFetch } from '../api';
 
-const RaiseQuery = () => {
+const RaiseQuery = ({ user }) => {
   const [priority, setPriority] = useState('low');
   const [title, setTitle] = useState('');
   const [desc, setDesc] = useState('');
   const [aiAnalysis, setAiAnalysis] = useState(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const [attachments, setAttachments] = useState([]);
+  const debounceTimer = useRef(null);
+
+  // Auto-analyze with debounce when title + description are both filled
+  useEffect(() => {
+    if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    if (!title.trim() || !desc.trim()) return;
+    debounceTimer.current = setTimeout(() => {
+      analyzeQuery();
+    }, 800);
+    return () => clearTimeout(debounceTimer.current);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [title, desc]);
 
   const analyzeQuery = async () => {
     if (!title && !desc) return;
     setIsAnalyzing(true);
     setError(null);
     try {
-      const response = await fetch('http://localhost:8000/queries/analyze', {
+      const response = await authFetch('/queries/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, description: desc })
-      });
+        body: JSON.stringify({ title, description: desc }),
+      }, user?.token);
       
       if (!response.ok) {
         throw new Error(`Server error: ${response.status}`);
@@ -49,20 +63,26 @@ const RaiseQuery = () => {
   };
 
   const submitQuery = async () => {
+    // Guard against double-submission
+    if (isSubmitting) return;
+    if (!title.trim() || !desc.trim()) {
+      alert('Please fill in both Title and Description before submitting.');
+      return;
+    }
+    setIsSubmitting(true);
     try {
-      const response = await fetch('http://localhost:8000/queries', {
+      // Fix #5  — emp_id is derived server-side from the session token, not sent by client
+      // Fix #18 — authFetch resolves against VITE_API_BASE_URL
+      const response = await authFetch('/queries', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          emp_id: 'EMP-001', // Mock log-in
-          title: title,
+          title,
           description: desc,
-          priority: priority,
-          anonymous: false
-        })
-      });
+          priority,
+          anonymous: false,
+        }),
+      }, user?.token);
       const data = await response.json();
       
       // Upload attachments if any
@@ -70,17 +90,16 @@ const RaiseQuery = () => {
         for (const file of attachments) {
           const formData = new FormData();
           formData.append('file', file);
-          await fetch(`http://localhost:8000/queries/${data.id}/attachments`, {
+          await authFetch(`/queries/${data.id}/attachments`, {
             method: 'POST',
-            body: formData
-          });
+            body: formData,
+          }, user?.token);
         }
       }
       
-      if (data.ai_analysis) {
-        setAiAnalysis(data.ai_analysis);
-      }
-      
+      // Capture ai_analysis BEFORE clearing the form so the panel stays visible
+      const finalAnalysis = data.ai_analysis || aiAnalysis;
+
       let assignedText = 'AI Auto-Resolved via Tier-1 RAG';
       if (data.assigned_to) {
         assignedText = `Routed to Expert (${data.assigned_to})`;
@@ -92,8 +111,12 @@ const RaiseQuery = () => {
       setTitle('');
       setDesc('');
       setAttachments([]);
+      // Keep the analysis visible after reset so user can see how their query was classified
+      if (finalAnalysis) setAiAnalysis(finalAnalysis);
     } catch (e) {
       alert('Error submitting query: ' + e.message);
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -194,7 +217,14 @@ const RaiseQuery = () => {
           </div>
 
           <div style={{marginTop:'1rem'}}>
-            <button className="btn-submit" onClick={submitQuery}>Submit Query →</button>
+            <button
+              className="btn-submit"
+              onClick={submitQuery}
+              disabled={isSubmitting}
+              style={{ opacity: isSubmitting ? 0.65 : 1, cursor: isSubmitting ? 'not-allowed' : 'pointer' }}
+            >
+              {isSubmitting ? 'Submitting...' : 'Submit Query →'}
+            </button>
           </div>
         </div>
 
@@ -207,7 +237,7 @@ const RaiseQuery = () => {
                 disabled={isAnalyzing || (!title && !desc)}
                 style={{padding:'4px 12px', fontSize:'0.85rem', cursor: (isAnalyzing || (!title && !desc)) ? 'not-allowed' : 'pointer', borderRadius:'6px', border:'1px solid #e2e8f0', background:'#f8fafc', color:'#334155', fontWeight:'500', transition:'all 0.2s', opacity: (isAnalyzing || (!title && !desc)) ? 0.6 : 1}}
               >
-                {isAnalyzing ? 'Analyzing...' : 'Analyze Now'}
+                {isAnalyzing ? '⏳ Analyzing...' : '🔍 Analyze Now'}
               </button>
             </div>
             {error && (

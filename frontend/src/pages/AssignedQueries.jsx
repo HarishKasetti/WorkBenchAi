@@ -1,15 +1,15 @@
 import React, { useState, useEffect } from 'react';
+import { authFetch } from '../api';
 
-const AssignedQueries = ({ onNavigate }) => {
+const AssignedQueries = ({ user, onNavigate }) => {
   const [queries, setQueries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [toasts, setToasts] = useState([]);
-
-  // Mock logged in user - in real app this would come from auth context
-  const currentUser = { id: 'EMP-007', name: 'Priya Sharma' };
+  // Fix — removed hardcoded currentUser; real identity comes from `user` prop
 
   // Fetch expert status with online indicator
   const [expertStatuses, setExpertStatuses] = useState({});
+  const [assignedProject, setAssignedProject] = useState('');
   
   useEffect(() => {
     fetchAssignedQueries();
@@ -23,7 +23,7 @@ const AssignedQueries = ({ onNavigate }) => {
 
   const fetchExpertStatuses = async () => {
     try {
-      const response = await fetch('http://localhost:8000/experts/status');
+      const response = await authFetch('/experts/status', {}, user?.token);
       if (response.ok) {
         const data = await response.json();
         const statusMap = {};
@@ -39,13 +39,19 @@ const AssignedQueries = ({ onNavigate }) => {
 
   const fetchAssignedQueries = async () => {
     try {
-      const response = await fetch(`http://localhost:8000/queries/${currentUser.id}?role=bench`);
+      const response = await authFetch(`/queries/${user?.id}?role=bench`, {}, user?.token);
       if (response.ok) {
         const data = await response.json();
         setQueries(data);
       }
+      
+      const userRes = await authFetch(`/users/${user?.id}`, {}, user?.token);
+      if (userRes.ok) {
+        const userData = await userRes.json();
+        setAssignedProject(userData.assigned_project || '');
+      }
     } catch (e) {
-      console.error('Failed to fetch queries:', e);
+      console.error('Failed to fetch data:', e);
     }
     setLoading(false);
   };
@@ -77,56 +83,73 @@ const AssignedQueries = ({ onNavigate }) => {
     training: 'Training',
   };
 
-  // AI Analysis Card Component
-  const AIAnalysisCard = ({ analysis }) => {
-    if (!analysis) return null;
-    
+  // Issue 7: Show bench_ai_analysis if available (has resolution_steps + assignment_reason)
+  // Fall back to base ai_analysis for queries routed before this fix was deployed
+  const AIAnalysisCard = ({ analysis, benchAnalysis }) => {
+    const display = benchAnalysis || analysis;
+    if (!display) return null;
+
     return (
       <div style={{marginTop:'1rem', padding:'1.25rem', background:'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)', borderRadius:'14px', border:'1px solid #334155', color:'#f8fafc'}}>
         <div style={{display:'flex', alignItems:'center', gap:'10px', marginBottom:'1rem', paddingBottom:'0.75rem', borderBottom:'1px solid #334155'}}>
           <span style={{fontSize:'1.25rem'}}>🤖</span>
           <span style={{fontSize:'0.9rem', fontWeight:'700', color:'#f8fafc'}}>AI Intelligence Report</span>
-          <span style={{marginLeft:'auto', padding:'4px 10px', borderRadius:'12px', background: analysis.priority === 'high' ? 'rgba(239,68,68,0.3)' : analysis.priority === 'med' || analysis.priority === 'medium' ? 'rgba(245,158,11,0.3)' : 'rgba(16,185,129,0.3)', color: analysis.priority === 'high' ? '#fca5a5' : analysis.priority === 'med' || analysis.priority === 'medium' ? '#fcd34d' : '#6ee7b7', fontSize:'0.7rem', fontWeight:'700', textTransform:'uppercase'}}>
-            {analysis.priority} Priority
+          <span style={{marginLeft:'auto', padding:'4px 10px', borderRadius:'12px', background: display.priority === 'high' ? 'rgba(239,68,68,0.3)' : display.priority === 'med' || display.priority === 'medium' ? 'rgba(245,158,11,0.3)' : 'rgba(16,185,129,0.3)', color: display.priority === 'high' ? '#fca5a5' : display.priority === 'med' || display.priority === 'medium' ? '#fcd34d' : '#6ee7b7', fontSize:'0.7rem', fontWeight:'700', textTransform:'uppercase'}}>
+            {display.priority} Priority
           </span>
         </div>
-        
+
         <div style={{display:'grid', gap:'0.75rem'}}>
           <div style={{display:'flex', alignItems:'center', gap:'10px'}}>
             <span style={{fontSize:'1rem'}}>📊</span>
             <div style={{flex:1}}>
               <span style={{fontSize:'0.7rem', color:'#94a3b8', textTransform:'uppercase'}}>Classification: </span>
-              <span style={{fontSize:'0.85rem', fontWeight:'600', textTransform:'capitalize'}}>{typeLabel[analysis.type] || analysis.type}</span>
+              <span style={{fontSize:'0.85rem', fontWeight:'600', textTransform:'capitalize'}}>{typeLabel[display.type] || display.type}</span>
             </div>
           </div>
-          
+
           <div style={{display:'flex', alignItems:'center', gap:'10px'}}>
             <span style={{fontSize:'1rem'}}>💭</span>
             <div style={{flex:1}}>
               <span style={{fontSize:'0.7rem', color:'#94a3b8', textTransform:'uppercase'}}>Sentiment: </span>
-              <span style={{fontSize:'0.85rem', fontWeight:'600', textTransform:'capitalize'}}>{analysis.sentiment}</span>
+              <span style={{fontSize:'0.85rem', fontWeight:'600', textTransform:'capitalize'}}>{display.sentiment}</span>
             </div>
           </div>
-          
+
           <div>
             <div style={{display:'flex', alignItems:'center', gap:'10px', marginBottom:'0.5rem'}}>
               <span style={{fontSize:'1rem'}}>🎯</span>
               <span style={{fontSize:'0.7rem', color:'#94a3b8', textTransform:'uppercase'}}>Required Skills</span>
             </div>
             <div style={{display:'flex', gap:'6px', flexWrap:'wrap', marginLeft:'1.75rem'}}>
-              {analysis.suggested_skills && analysis.suggested_skills.length > 0 ? analysis.suggested_skills.map((skill, idx) => (
+              {display.suggested_skills && display.suggested_skills.length > 0 ? display.suggested_skills.map((skill, idx) => (
                 <span key={idx} style={{background:'linear-gradient(135deg, #059669, #10b981)', color:'#fff', padding:'4px 10px', borderRadius:'12px', fontSize:'0.75rem', fontWeight:'600'}}>{skill}</span>
               )) : (
                 <span style={{color:'#64748b', fontSize:'0.8rem'}}>General support</span>
               )}
             </div>
           </div>
-          
-          <div style={{marginTop:'0.5rem', padding:'0.75rem', background:'rgba(99,102,241,0.1)', borderRadius:'10px', borderLeft:'3px solid #6366f1'}}>
+
+          {/* Issue 7: Steps to resolve — shown only when bench_ai_analysis is present */}
+          {display.resolution_steps && display.resolution_steps.length > 0 && (
+            <div style={{marginTop:'0.5rem', padding:'0.75rem', background:'rgba(16,185,129,0.08)', borderRadius:'10px', borderLeft:'3px solid #10b981'}}>
+              <div style={{fontSize:'0.75rem', color:'#6ee7b7', fontWeight:'600', marginBottom:'0.5rem'}}>✅ Steps to Resolve</div>
+              <ol style={{margin:0, paddingLeft:'1.2rem', display:'flex', flexDirection:'column', gap:'6px'}}>
+                {display.resolution_steps.map((step, i) => (
+                  <li key={i} style={{fontSize:'0.8rem', color:'#cbd5e1', lineHeight:'1.5'}}>{step}</li>
+                ))}
+              </ol>
+            </div>
+          )}
+
+          {/* Issue 7: Why was this assigned to me */}
+          <div style={{marginTop:'0.25rem', padding:'0.75rem', background:'rgba(99,102,241,0.1)', borderRadius:'10px', borderLeft:'3px solid #6366f1'}}>
             <div style={{fontSize:'0.75rem', color:'#818cf8', fontWeight:'600', marginBottom:'0.25rem'}}>💡 Why this was assigned to you</div>
             <div style={{fontSize:'0.8rem', color:'#cbd5e1'}}>
-              This query matches your expertise in <strong>{analysis.suggested_skills?.[0] || 'relevant areas'}</strong>. 
-              The AI determined you are the best available expert based on skill match and current workload.
+              {display.assignment_reason || (
+                <>This query matches your expertise in <strong>{display.suggested_skills?.[0] || 'relevant areas'}</strong>.
+                The AI determined you are the best available expert based on skill match and current workload.</>
+              )}
             </div>
           </div>
         </div>
@@ -134,11 +157,28 @@ const AssignedQueries = ({ onNavigate }) => {
     );
   };
 
+
+
   if (loading) {
     return (
       <div style={{padding:'2rem', textAlign:'center', color:'#64748b'}}>
         <div style={{fontSize:'2rem', marginBottom:'1rem'}}>⏳</div>
         Loading your assigned queries...
+      </div>
+    );
+  }
+
+  if (assignedProject) {
+    return (
+      <div>
+        <div className="page-header">
+          <div className="page-title">Assigned Queries</div>
+        </div>
+        <div style={{textAlign:'center', padding:'3rem 2rem', background:'#f8fafc', borderRadius:'16px', border:'2px dashed #e2e8f0', marginTop: '2rem'}}>
+          <div style={{fontSize:'3rem', marginBottom:'1rem'}}>🔒</div>
+          <div style={{fontSize:'1.1rem', fontWeight:'600', color:'#334155', marginBottom:'0.5rem'}}>Queries Disabled</div>
+          <div style={{color:'#64748b'}}>You are currently assigned to project: <strong>{assignedProject}</strong>. You cannot take queries.</div>
+        </div>
       </div>
     );
   }
@@ -171,10 +211,10 @@ const AssignedQueries = ({ onNavigate }) => {
           <span style={{marginLeft:'12px', fontSize:'14px', fontWeight:'normal'}}>
             <span style={{
               display:'inline-block', width:'10px', height:'10px', borderRadius:'50%',
-              background: expertStatuses[currentUser.id] ? '#22c55e' : '#6b7280',
+              background: expertStatuses[user?.id] ? '#22c55e' : '#6b7280',
               marginRight:'6px'
             }}></span>
-            {expertStatuses[currentUser.id] ? '🟢 Online' : '⚫ Offline'}
+            {expertStatuses[user?.id] ? '🟢 Online' : '⚫ Offline'}
           </span>
         </div>
         <div className="page-sub">
@@ -240,7 +280,9 @@ const AssignedQueries = ({ onNavigate }) => {
 
               <div className="query-body">{q.description}</div>
 
-              {q.ai_analysis && <AIAnalysisCard analysis={q.ai_analysis} />}
+              {(q.ai_analysis || q.bench_ai_analysis) && (
+                <AIAnalysisCard analysis={q.ai_analysis} benchAnalysis={q.bench_ai_analysis} />
+              )}
 
               <div className="query-footer">
                 <span className="query-time mono">
